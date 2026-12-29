@@ -705,12 +705,14 @@ jobs:
           fi
 
           portable_url="https://github.com/readest/readest/releases/download/${{ needs.get-release.outputs.release_tag }}/$bin_file"
-                  # No portable signature is produced in this fork (see above), so there is nothing to merge into latest.json; skip instead of failing on a missing .sig file.
-                if [ ! -f "$bin_file.sig" ]; then
-          echo "No $bin_file.sig; skipping latest.json update"
-          exit 0
-        fi
-        portable_sig=$(cat $bin_file.sig)
+          # No portable signature is produced in this fork (see above), so
+          # there is nothing to merge into latest.json; skip instead of
+          # failing on a missing .sig file.
+          if [ ! -f "$bin_file.sig" ]; then
+            echo "No $bin_file.sig; skipping latest.json update"
+            exit 0
+          fi
+          portable_sig=$(cat $bin_file.sig)
 
           jq --arg url "$portable_url" \
               --arg sig "$portable_sig" \
