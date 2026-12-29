@@ -6,6 +6,7 @@ import { proofreadTransformer } from '@/services/transformers/proofread';
 import { getSectionDocumentType, normalizeMediaType } from '@/services/transformers/sanitizer';
 import { getTTSTargetLang } from '@/services/translators/utils';
 import { getEnabledCustomTTSServices } from '@/store/customTTSStore';
+import { getEnabledTencentTTSConfig } from '@/services/tts/tencentConfig';
 import { useSettingsStore } from '@/store/settingsStore';
 import type { Book } from '@/types/book';
 import type { AppService } from '@/types/system';
@@ -138,6 +139,7 @@ export const loadLibraryAudio = async (
     controller.setSkipInlineAnnotations(viewSettings.ttsSkipInlineAnnotations ?? false);
     controller.setSkipEmbeddedTranslation(viewSettings.hideEmbeddedTranslation ?? false);
     controller.setCustomTTSServices(getEnabledCustomTTSServices);
+    controller.setTencentTTSConfig(getEnabledTencentTTSConfig);
     controller.getRoles = () => viewSettings.ttsRoles;
     const speaker = await controller.initDownloads(speechLanguage);
     return { controller, speaker, close };

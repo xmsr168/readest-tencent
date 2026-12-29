@@ -5,6 +5,7 @@ import { useThemeStore } from '@/store/themeStore';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { useReaderStore } from '@/store/readerStore';
 import { getEnabledCustomTTSServices } from '@/store/customTTSStore';
+import { getEnabledTencentTTSConfig } from '@/services/tts/tencentConfig';
 import { useSettingsStore } from '@/store/settingsStore';
 import { useBookProgress } from '@/store/readerProgressStore';
 import { useProofreadStore } from '@/store/proofreadStore';
@@ -1291,6 +1292,7 @@ export const useTTSControl = ({ bookKey, onRequestHidePanel }: UseTTSControlProp
         ttsController.setSkipInlineAnnotations(viewSettings.ttsSkipInlineAnnotations ?? false);
         ttsController.setSkipEmbeddedTranslation(viewSettings.hideEmbeddedTranslation ?? false);
         ttsController.setCustomTTSServices(getEnabledCustomTTSServices);
+        ttsController.setTencentTTSConfig(getEnabledTencentTTSConfig);
         ttsController.getRoles = () => getViewSettings(bookKey)?.ttsRoles;
         // The constructor takes the view directly (attachView, which also binds
         // this, only runs on the background-session reattach path), so set the

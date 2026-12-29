@@ -50,7 +50,9 @@ import { createBookTTSCacheStore } from './providers/bookCacheStore';
 import { CachingProvider, type SectionMark } from './providers/cache';
 import { ReadestVoiceProvider } from './providers/readest';
 import { OpenAICompatibleSpeechProvider } from './providers/openaiCompatible';
+import { TencentCloudSpeechProvider } from './providers/tencent';
 import type { CustomTTSService } from '@/types/customTTS';
+import type { TencentTTSConfig } from '@/types/tencentTTS';
 import { getSignedInToken, isCustomTTSAllowed } from '@/utils/access';
 import { SectionTimeline, TimelineSentence } from './SectionTimeline';
 import { estimateSentenceSeconds, hydrateProvisionalDurations } from './ttsDuration';
@@ -458,12 +460,20 @@ export class TTSController extends EventTarget {
   // Supplied by the reader (setCustomTTSServices) so the controller stays free
   // of store imports.
   #customTTSServices: () => CustomTTSService[] = () => [];
+  // Tencent Cloud TTS (BYOK, no premium gate): like Readest Voice and custom
+  // services, never the default engine, only chosen by picking one of its
+  // voices. Config lives only on this device (see tencentConfig).
+  ttsTencentClient: BufferedTTSClient;
+  // Supplied by the reader (setTencentTTSConfig) so the controller stays free
+  // of store imports.
+  #tencentTTSConfig: () => TencentTTSConfig | null = () => null;
   ttsNativeClient: TTSClient | null = null;
   ttsMediaOverlayClient: MediaOverlayClient;
   ttsWebVoices: TTSVoice[] = [];
   ttsEdgeVoices: TTSVoice[] = [];
   ttsReadestVoices: TTSVoice[] = [];
   ttsCustomVoices: TTSVoice[] = [];
+  ttsTencentVoices: TTSVoice[] = [];
   ttsNativeVoices: TTSVoice[] = [];
   ttsTargetLang: string = '';
   // The clients whose init succeeded, in priority order.
@@ -503,6 +513,12 @@ export class TTSController extends EventTarget {
     );
     this.ttsCustomClient = new BufferedTTSClient(
       cacheStore ? new CachingProvider(customProvider, cacheStore) : customProvider,
+      this,
+      appService,
+    );
+    const tencentProvider = new TencentCloudSpeechProvider(() => this.#tencentTTSConfig());
+    this.ttsTencentClient = new BufferedTTSClient(
+      cacheStore ? new CachingProvider(tencentProvider, cacheStore) : tencentProvider,
       this,
       appService,
     );
@@ -802,6 +818,7 @@ export class TTSController extends EventTarget {
     // Results are still taken in priority order.
     const readestReady = withinEngineTimeout(this.ttsReadestClient.init(), false);
     const customReady = withinEngineTimeout(this.ttsCustomClient.init(), false);
+    const tencentReady = withinEngineTimeout(this.ttsTencentClient.init(), false);
     const edgeReady = withinEngineTimeout(this.ttsEdgeClient.init(), false);
     const nativeReady = this.ttsNativeClient
       ? withinEngineTimeout(this.ttsNativeClient.init(), false)
@@ -826,6 +843,11 @@ export class TTSController extends EventTarget {
     if (customOk) {
       availableClients.push(this.ttsCustomClient);
     }
+    // Last: Tencent Cloud is never the default, only a remembered choice.
+    const tencentOk = await tencentReady;
+    if (tencentOk) {
+      availableClients.push(this.ttsTencentClient);
+    }
     this.ttsClient = availableClients[0] || this.ttsWebClient;
     const preferredClientName = TTSUtils.getPreferredClient();
     if (preferredClientName) {
@@ -837,12 +859,13 @@ export class TTSController extends EventTarget {
       }
     }
     // An engine whose init failed or timed out has no voices to list.
-    [this.ttsWebVoices, this.ttsEdgeVoices, this.ttsReadestVoices, this.ttsCustomVoices] =
+    [this.ttsWebVoices, this.ttsEdgeVoices, this.ttsReadestVoices, this.ttsCustomVoices, this.ttsTencentVoices] =
       await Promise.all([
         withinEngineTimeout(this.ttsWebClient.getAllVoices(), []),
         withinEngineTimeout(this.ttsEdgeClient.getAllVoices(), []),
         readestOk ? withinEngineTimeout(this.ttsReadestClient.getAllVoices(), []) : [],
         customOk ? this.ttsCustomClient.getAllVoices() : [],
+        tencentOk ? this.ttsTencentClient.getAllVoices() : [],
       ]);
 
     // A book that ships its own narration should be read by its narrator, not
@@ -1284,6 +1307,11 @@ export class TTSController extends EventTarget {
     this.#customTTSServices = getServices;
   }
 
+  // The user's Tencent Cloud TTS config, read live; set before init().
+  setTencentTTSConfig(getConfig: () => TencentTTSConfig | null) {
+    this.#tencentTTSConfig = getConfig;
+  }
+
   setSkipInlineAnnotations(enabled: boolean) {
     if (this.#skipInlineAnnotations === enabled) return;
     this.#skipInlineAnnotations = enabled;
@@ -1633,6 +1661,7 @@ export class TTSController extends EventTarget {
   #downloadClient(): BufferedTTSClient {
     if (this.ttsClient === this.ttsReadestClient) return this.ttsReadestClient;
     if (this.ttsClient === this.ttsCustomClient) return this.ttsCustomClient;
+    if (this.ttsClient === this.ttsTencentClient) return this.ttsTencentClient;
     return this.ttsEdgeClient;
   }
 
@@ -1642,7 +1671,7 @@ export class TTSController extends EventTarget {
     const preferred = TTSUtils.getPreferredClient(lang);
     const storage = this.#cacheStore?.canStoreDownloads();
     this.ttsLang = lang;
-    for (const client of [this.ttsReadestClient, this.ttsCustomClient, this.ttsEdgeClient]) {
+    for (const client of [this.ttsReadestClient, this.ttsCustomClient, this.ttsTencentClient, this.ttsEdgeClient]) {
       if (client !== this.ttsEdgeClient && client.name !== preferred) continue;
       const [available, initialized] = await Promise.all([
         storage,
@@ -1983,6 +2012,7 @@ export class TTSController extends EventTarget {
     this.ttsEdgeClient.setSentenceGap(sec);
     this.ttsReadestClient.setSentenceGap(sec);
     this.ttsCustomClient.setSentenceGap(sec);
+    this.ttsTencentClient.setSentenceGap(sec);
   }
 
   // Paragraph-to-paragraph gap of every synthesized voice, in wall-clock
@@ -1995,6 +2025,7 @@ export class TTSController extends EventTarget {
     this.ttsEdgeClient.setParagraphGap(sec);
     this.ttsReadestClient.setParagraphGap(sec);
     this.ttsCustomClient.setParagraphGap(sec);
+    this.ttsTencentClient.setParagraphGap(sec);
   }
 
   // Abortable delay inserted before auto-advancing to the next paragraph.
@@ -3426,7 +3457,8 @@ export class TTSController extends EventTarget {
     };
     if (
       (this.ttsClient === this.ttsReadestClient && !speaks(this.ttsReadestVoices)) ||
-      (this.ttsClient === this.ttsCustomClient && !speaks(this.ttsCustomVoices))
+      (this.ttsClient === this.ttsCustomClient && !speaks(this.ttsCustomVoices)) ||
+      (this.ttsClient === this.ttsTencentClient && !speaks(this.ttsTencentVoices))
     ) {
       this.ttsClient = this.ttsEdgeClient.initialized ? this.ttsEdgeClient : this.ttsWebClient;
     }
@@ -3437,6 +3469,7 @@ export class TTSController extends EventTarget {
     if (this.ttsEdgeClient.initialized) this.ttsEdgeClient.setPrimaryLang(lang);
     if (this.ttsReadestClient.initialized) this.ttsReadestClient.setPrimaryLang(lang);
     if (this.ttsCustomClient.initialized) this.ttsCustomClient.setPrimaryLang(lang);
+    if (this.ttsTencentClient.initialized) this.ttsTencentClient.setPrimaryLang(lang);
     if (this.ttsWebClient.initialized) this.ttsWebClient.setPrimaryLang(lang);
     if (this.ttsNativeClient?.initialized) this.ttsNativeClient?.setPrimaryLang(lang);
     if (this.ttsMediaOverlayClient.initialized) this.ttsMediaOverlayClient.setPrimaryLang(lang);
@@ -3482,10 +3515,18 @@ export class TTSController extends EventTarget {
     const ttsCustomVoices = this.ttsCustomClient.initialized
       ? (await this.ttsCustomClient.getVoices(lang)).filter((group) => group.voices.length > 0)
       : [];
+    // Tencent Cloud likewise, hidden when unconfigured.
+    if (this.ttsTencentClient.initialized) {
+      this.ttsTencentVoices = await this.ttsTencentClient.refreshVoices();
+    }
+    const ttsTencentVoices = this.ttsTencentClient.initialized
+      ? (await this.ttsTencentClient.getVoices(lang)).filter((group) => group.voices.length > 0)
+      : [];
 
     const voicesGroups = [
       ...narrationVoices,
       ...ttsCustomVoices,
+      ...ttsTencentVoices,
       ...ttsReadestVoices,
       ...ttsEdgeVoices,
       ...ttsNativeVoices,
@@ -3528,6 +3569,10 @@ export class TTSController extends EventTarget {
       voiceId !== '' &&
       this.ttsCustomClient.initialized &&
       this.ttsCustomVoices.some((voice) => voice.id === voiceId);
+    const useTencentTTS =
+      voiceId !== '' &&
+      this.ttsTencentClient.initialized &&
+      this.ttsTencentVoices.some((voice) => voice.id === voiceId);
     const useReadestTTS =
       voiceId !== '' &&
       this.ttsReadestClient.initialized &&
@@ -3540,6 +3585,9 @@ export class TTSController extends EventTarget {
     );
     if (useCustomTTS) {
       this.ttsClient = this.ttsCustomClient;
+      await this.ttsClient.setRate(this.ttsRate);
+    } else if (useTencentTTS) {
+      this.ttsClient = this.ttsTencentClient;
       await this.ttsClient.setRate(this.ttsRate);
     } else if (useReadestTTS) {
       this.ttsClient = this.ttsReadestClient;
@@ -4038,6 +4086,9 @@ export class TTSController extends EventTarget {
     }
     if (this.ttsCustomClient.initialized) {
       await this.ttsCustomClient.shutdown();
+    }
+    if (this.ttsTencentClient.initialized) {
+      await this.ttsTencentClient.shutdown();
     }
     if (this.ttsNativeClient?.initialized) {
       await this.ttsNativeClient.shutdown();

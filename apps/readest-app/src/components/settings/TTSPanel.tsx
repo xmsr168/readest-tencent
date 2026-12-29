@@ -20,6 +20,8 @@ import { getTTSCacheConfig, setTTSCacheConfig } from '@/services/tts/providers/b
 import { TTSUtils } from '@/services/tts/TTSUtils';
 import { loadVoiceLibrary, type VoiceLibrary } from '@/services/tts/voiceLibrary';
 import { getEnabledCustomTTSServices, useCustomTTSStore } from '@/store/customTTSStore';
+import { getEnabledTencentTTSConfig, getTencentTTSConfig } from '@/services/tts/tencentConfig';
+import { TENCENT_VOICES } from '@/services/tts/providers/tencent';
 import { useBookDataStore } from '@/store/bookDataStore';
 import { getVoiceLanguageName } from '@/components/tts/VoiceList';
 import {
@@ -30,6 +32,7 @@ import {
   SettingsSwitchRow,
 } from './primitives';
 import CustomTTSServices from './CustomTTSServices';
+import TencentTTSSettings from './TencentTTSSettings';
 import TTSVoicesPage from './TTSVoicesPage';
 import TTSHighlightStyleEditor, { TTSHighlightStyle } from './theme/TTSHighlightStyleEditor';
 
@@ -46,6 +49,7 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
   const { token, user } = useAuth();
   const hasPremium = isCustomTTSAllowed(token);
   const [showCustomServices, setShowCustomServices] = useState(false);
+  const [showTencent, setShowTencent] = useState(false);
   const [returnTo, setReturnTo] = useState(() => returnToVoices);
   const [showVoices, setShowVoices] = useState(returnTo !== null);
   // Spent on this mount: a later open of Settings starts on this panel again.
@@ -163,6 +167,7 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
       appService,
       customServices: getEnabledCustomTTSServices,
       customAllowed: hasPremium,
+      tencentConfig: getEnabledTencentTTSConfig,
     }).then((library) => current && setVoiceLibrary(library));
     return () => {
       current = false;
@@ -254,6 +259,14 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
     );
   }
 
+  if (showTencent) {
+    return (
+      <div className='w-full'>
+        <TencentTTSSettings onBack={() => setShowTencent(false)} />
+      </div>
+    );
+  }
+
   if (showCustomServices) {
     return (
       <div className='w-full'>
@@ -277,6 +290,21 @@ const TTSPanel: React.FC<SettingsPanelPanelProp> = ({ bookKey, onRegisterReset }
           badge={hasPremium ? undefined : _('Premium')}
           onClick={handleOpenCustomServices}
           data-setting-id='settings.tts.customServices'
+        />
+        <NavigationRow
+          title={_('Tencent Cloud')}
+          status={
+            (() => {
+              const saved = getTencentTTSConfig();
+              if (!saved || saved.disabled || !saved.secretId) return _('Not configured');
+              return (
+                TENCENT_VOICES.find((voice) => voice.id === (saved.voiceType ?? 403011))?.name ??
+                _('Configured')
+              );
+            })()
+          }
+          onClick={() => setShowTencent(true)}
+          data-setting-id='settings.tts.tencent'
         />
       </BoxedList>
 
