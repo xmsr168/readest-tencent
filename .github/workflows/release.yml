@@ -513,8 +513,6 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NDK_HOME: ${{ env.ANDROID_HOME }}/ndk/28.2.13676358
-          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           SENTRY_AUTH_TOKEN: ${{ secrets.SENTRY_AUTH_TOKEN }}
         run: |
           cd apps/readest-app/
@@ -546,9 +544,7 @@ jobs:
 
           echo "Uploading $apk to GitHub release"
           ../../.github/scripts/retry.sh gh release upload ${{ needs.get-release.outputs.release_tag }} $apk --clobber
-          echo "Uploading signature to GitHub release"
-          pnpm tauri signer sign $apk
-          ../../.github/scripts/retry.sh gh release upload ${{ needs.get-release.outputs.release_tag }} $apk.sig --clobber
+        # No updater signing key is configured in this fork, so skip `tauri signer sign`: with an empty key the signer fails to decode it and would fail the whole build.
 
       - name: attest Android apk
         if: matrix.config.release == 'android'
@@ -566,8 +562,7 @@ jobs:
           # libraries and hung CI (#4906). The CLI now runs it with bash and
           # streamed output, which fixes that; lifting this is its own change.
           STRACE_MODE: '0'
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        # No TAURI_SIGNING_PRIVATE_KEY here on purpose: in a fork without the updater signing secret, an empty key makes `tauri build` fail while decoding it ("Missing comment in secret key"), even though the NSIS bundle itself was already built. Unsigned builds are fine for this fork; add the secret back if signing is wanted.
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -635,10 +630,6 @@ jobs:
         if: matrix.config.os == 'windows-latest'
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         shell: bash
         run: |
           echo "Building Portable Binaries"
@@ -669,12 +660,7 @@ jobs:
           echo "Uploading $bin_file to GitHub release"
           .github/scripts/retry.sh gh release upload ${{ needs.get-release.outputs.release_tag }} $bin_file --clobber
 
-          echo "Signing portable binary"
-          pushd apps/readest-app/
-          pnpm tauri signer sign "../../$bin_file"
-          popd
-          echo "Uploading signature to GitHub release"
-          .github/scripts/retry.sh gh release upload ${{ needs.get-release.outputs.release_tag }} $bin_file.sig --clobber
+        # No updater signing key is configured in this fork; skip signing the portable binary for the same reason as above.
 
       # The portable rebuild above is not produced by tauri-action, so it is not
       # covered by the "attest desktop bundles" step; attest it here. Exactly one
@@ -719,7 +705,12 @@ jobs:
           fi
 
           portable_url="https://github.com/readest/readest/releases/download/${{ needs.get-release.outputs.release_tag }}/$bin_file"
-          portable_sig=$(cat $bin_file.sig)
+                  # No portable signature is produced in this fork (see above), so there is nothing to merge into latest.json; skip instead of failing on a missing .sig file.
+                if [ ! -f "$bin_file.sig" ]; then
+          echo "No $bin_file.sig; skipping latest.json update"
+          exit 0
+        fi
+        portable_sig=$(cat $bin_file.sig)
 
           jq --arg url "$portable_url" \
               --arg sig "$portable_sig" \
