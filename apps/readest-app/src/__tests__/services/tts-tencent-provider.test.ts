@@ -88,6 +88,19 @@ describe('TencentCloudSpeechProvider', () => {
     );
     const body = JSON.parse(init.body as string) as Record<string, unknown>;
     expect(body).toMatchObject({ VoiceType: 403011, ModelType: 1, Codec: 'mp3', SampleRate: 16000 });
+    // TextToVoice requires SessionId; omitting it fails with MissingParameter.
+    expect(typeof body['SessionId']).toBe('string');
+    expect((body['SessionId'] as string).length).toBeGreaterThan(0);
+  });
+
+  it('uses a different SessionId for each request part', async () => {
+    fetchMock.mockImplementation(() => Promise.resolve(audioBody()));
+    const longText = '这是一个很长的句子。'.repeat(40);
+    await provider.synthesize(req(tencentVoiceId(403011), longText), new AbortController().signal);
+    const sessionIds = fetchMock.mock.calls.map(
+      ([, init]) => (JSON.parse((init as RequestInit).body as string) as { SessionId: string }).SessionId,
+    );
+    expect(new Set(sessionIds).size).toBe(sessionIds.length);
   });
 
   it('splits over-long text into several calls instead of failing', async () => {
