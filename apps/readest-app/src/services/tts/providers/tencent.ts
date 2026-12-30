@@ -28,6 +28,12 @@ const TENCENT_TTS_ACTION = 'TextToVoice';
 const TENCENT_TTS_VERSION = '2019-08-23';
 const TENCENT_TTS_REGION = 'ap-guangzhou';
 
+// TextToVoice requires SessionId; the docs recommend a uuid per request.
+const newSessionId = (): string =>
+  typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `${Date.now()}-${Math.random().toString(36).slice(2)}`;
+
 // TextToVoice's per-call limit; synthesize() stays under it with room to
 // spare so a sentence ending in punctuation never trips TextTooLong.
 const MAX_CHINESE_CHARS = 140;
@@ -293,6 +299,8 @@ export class TencentCloudSpeechProvider implements SpeechProvider {
   ): Promise<ArrayBuffer> {
     const payload = JSON.stringify({
       Text: text,
+      // TextToVoice requires SessionId (returned verbatim); one per request.
+      SessionId: newSessionId(),
       VoiceType: voiceType,
       ModelType: 1,
       Codec: 'mp3',
